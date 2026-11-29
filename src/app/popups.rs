@@ -105,6 +105,20 @@ pub(super) fn dismiss_layer() -> El {
         .on_secondary_press(|s: &mut Workspace, _, tx| dismiss(s, tx))
 }
 
+/// A list row's label, as wide as it draws: the row's own text style, so a list can be sized
+/// to show its longest option whole instead of cutting it.
+fn row_text_width(label: &str) -> f32 {
+    // The selected row is `medium`, a little wider than the `ui` face: measure the wider one.
+    rune::text::measure(label, &[], medium(13.), None).0
+}
+
+/// What a row takes besides its label, measured: the surface's shadow insets, the scroller's
+/// scrollbar column, the row's own padding, the check's column and the chevron's with their
+/// gaps. A list sized `label + this` draws every option whole.
+const LIST_ROW_CHROME: f32 = 87.;
+/// A little room past the measured text, so rounding never cuts the last character.
+const LIST_LABEL_ROOM: f32 = 2.;
+
 /// A press outside a list closes it; one opened from a Settings control goes back to Settings.
 fn dismiss(s: &mut Workspace, tx: &mut Tx) {
     if s.panel
@@ -260,10 +274,21 @@ pub fn list_popup(s: &Workspace, viewport: [f32; 2]) -> El {
     });
     // Add host: machines in columns, each name whole.
     let discover = matches!(panel.kind, PanelKind::Discover);
+    // A value list is as wide as its longest option, so a long choice is never cut: the
+    // closed control truncates with a tooltip, but a list must show what it offers. The floor
+    // is the 220 pt every short list had before, so only a long option widens its list.
+    let widest_option = match &panel.kind {
+        PanelKind::Choice(choice) => choice
+            .options
+            .iter()
+            .map(|option| row_text_width(option) + LIST_ROW_CHROME + LIST_LABEL_ROOM)
+            .fold(0., f32::max),
+        _ => 0.,
+    };
     let width = (if matches!(panel.kind, PanelKind::Chromes(_)) {
         272.
     } else if values {
-        220.
+        widest_option.clamp(220., 340.)
     } else if pane || matches!(panel.kind, PanelKind::ShortcutMenu) {
         280.
     } else if sessions || matches!(panel.kind, PanelKind::SshAgents) {

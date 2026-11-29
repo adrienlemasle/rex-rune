@@ -329,6 +329,43 @@ fn a_select_row_lists_its_values_and_applies_the_chosen_one() {
 }
 
 #[test]
+fn a_choice_list_is_wide_enough_to_show_its_longest_option_whole() {
+    // "If a program is running" is the longest option any value list offers; in a fixed
+    // 220 pt list a row's label box came out only 133 pt, so it was cut.
+    for size in [(1440., 1000.), (640., 480.)] {
+        let mut rt = settings_at(SettingsSection::Interface, 1., size);
+        rt.update(|s, _| {
+            s.settings.interface.close_confirm =
+                rex_rune::settings::interface::CloseConfirm::AskIfRunning;
+        });
+        // Bring the row into view, then open its list.
+        rt.update(|_, tx| tx.scroll_center("close-confirm"));
+        settle(&mut rt);
+        click(&mut rt, "close-confirm");
+        settle(&mut rt);
+        let elements = rt.elements();
+        let surface = elements
+            .iter()
+            .find(|e| e.key.as_deref() == Some("menu-surface"))
+            .expect("the open list");
+        let labels: Vec<_> = elements
+            .iter()
+            .filter(|e| e.path.contains("menu-surface"))
+            .filter_map(|e| e.text.as_ref().map(|t| (t.clone(), e.text_cut)))
+            .filter(|(t, _)| !t.is_empty())
+            .collect();
+        assert!(
+            labels.iter().any(|(t, _)| t == "If a program is running"),
+            "{size:?}: the long option is listed: {labels:?}"
+        );
+        for (text, cut) in labels {
+            assert!(!cut, "{size:?}: {text:?} is cut in {:?}", surface.rect);
+        }
+        std::fs::remove_file(&rt.state.settings_path).ok();
+    }
+}
+
+#[test]
 fn a_choice_without_settings_behind_it_closes_and_ignores_a_stale_index() {
     fn apply(s: &mut Workspace, index: usize, _: &mut rune::Tx) {
         s.settings.pane_padding = index as f32;
