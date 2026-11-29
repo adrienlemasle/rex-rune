@@ -50,7 +50,10 @@ Preferences are stored as JSON in `$XDG_CONFIG_HOME/rex-rune/workspace.json`
   default, `"always"`, `"on_hover"` or `"hidden"`; an unknown value is Auto),
   horizontal pane padding (`pane_padding`: 0–32 pt, default 8 pt) and optional
   vertical padding (`interface.pane_padding_vertical`; absent follows the legacy
-  horizontal value on all four sides);
+  horizontal value on all four sides), and whether closing a tab, pane or session
+  asks first (`interface.close_confirm`: `"always"`, the default, `"ask_if_running"`
+  to ask only while a terminal has a program of its own in front, or `"never"`; an
+  unknown value is Always);
 - terminal font family (`font_family`), ordered fallback families
   (`font_fallbacks`), font size, the manual chrome palette (`chrome_theme`:
   a [built-in, custom or Ghostty palette ID](#themes), with `"midnight"` as the
@@ -89,7 +92,13 @@ these pages:
   evidence](parity-2026-11/M3.3-server-settings.md).
 - **Interface**: chrome theme, zoom, toolbar visibility, pane density, pane
   headers, active-pane outline, header fading, sidebar, tab position, tab icon
-  count, tab fill, download folder and notice corner.
+  count, tab fill, whether closing asks first, download folder and notice corner.
+  **Ask before closing** sets `interface.close_confirm` to `"always"` (the
+  default), `"ask_if_running"` or `"never"`. `"ask_if_running"` uses the
+  foreground process the server already reported for each terminal: a shell at
+  its prompt closes without a question, while a program in front, or a pane this
+  client has not been told about yet, keeps it. It governs tabs, panes, sessions
+  and floating layers, and is local — nothing is sent to the server.
 - **Terminal**: font picker, style, size, Advanced font settings and ordered
   fallbacks, pane padding, theme, cursor, selection, sequence hints, each host's
   default shell and generated titles.

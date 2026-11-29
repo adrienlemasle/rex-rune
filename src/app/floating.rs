@@ -386,8 +386,14 @@ impl Workspace {
     }
 
     /// Ask before closing a floating layer: its name, every pane in it and what ends. Declining
-    /// sends nothing; a target that changed by the time it is confirmed closes nothing.
+    /// sends nothing; a target that changed by the time it is confirmed closes nothing. Settings
+    /// → Interface → Ask before closing can skip the question, as it does for tabs and panes.
     fn confirm_layer_close(&mut self, target: LayerTarget) {
+        let blocks: Vec<String> = target.panes.iter().map(|(id, _)| id.clone()).collect();
+        if !self.close_asks(target.host, &blocks) {
+            self.confirmed_layer_close(&target);
+            return;
+        }
         let title = format!("Close {}?", target.name);
         let description = close_words(&target);
         self.confirm(

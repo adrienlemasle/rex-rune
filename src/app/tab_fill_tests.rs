@@ -5,7 +5,7 @@ use crate::app::panel::SettingsSection;
 use rex_rune::{
     connection::activity::TerminalProgress,
     download::{State, Transfer},
-    settings::interface::ToolbarBehavior,
+    settings::interface::{CloseConfirm, ToolbarBehavior},
 };
 
 fn settle(rt: &mut Runtime<Workspace>) {
@@ -25,6 +25,14 @@ fn element(rt: &Runtime<Workspace>, key: &str) -> rune::ElementInfo {
         .into_iter()
         .find(|e| !e.exiting && e.key.as_deref() == Some(key))
         .unwrap_or_else(|| panic!("missing {key}"))
+}
+
+/// Bring a Settings row into view, then press it.
+fn tap(rt: &mut Runtime<Workspace>, key: &str) {
+    rt.update(|_, tx| tx.scroll_center(key));
+    settle(rt);
+    click(rt, key);
+    settle(rt);
 }
 
 fn extra_tabs(ws: &mut Workspace) {
@@ -405,6 +413,62 @@ fn tab_fill_respects_toolbar_modes_and_sidebar_placement() {
                 std::fs::remove_file(&rt.state.settings_path).ok();
             }
         }
+    }
+}
+
+#[test]
+fn the_close_confirm_row_is_searchable_and_saves_each_choice() {
+    for size in [(1024., 700.), (640., 480.)] {
+        let (mut ws, host) = tabbed_workspace("split");
+        ws.perform(Intent::Settings, &mut rune::Tx::default());
+        let mut rt = runtime_at(ws, size);
+        rt.update(|s, _| {
+            s.settings_nav.search.text = "Ask before closing".into();
+            s.settings_search_changed();
+        });
+        let hit = &rt.state.settings_nav.hits()[0];
+        assert_eq!(hit.label, "Ask before closing");
+        assert_eq!(hit.page, SettingsSection::Interface);
+        rt.update(|s, _| {
+            s.settings_nav.search.text.clear();
+            s.settings_search_changed();
+        });
+        settle(&mut rt);
+        assert_eq!(
+            element(&rt, "close-confirm").label.as_deref(),
+            Some("Always"),
+            "the default asks, as it did before the setting"
+        );
+        for (label, saved) in [
+            ("If a program is running", CloseConfirm::AskIfRunning),
+            ("Never", CloseConfirm::Never),
+            ("Always", CloseConfirm::Always),
+        ] {
+            tap(&mut rt, "close-confirm");
+            let row = rt
+                .elements()
+                .into_iter()
+                .find(|e| !e.exiting && e.role == "menuitem" && e.label.as_deref() == Some(label))
+                .unwrap_or_else(|| panic!("no {label} row"));
+            let (x, y) = (
+                row.rect[0] + row.rect[2] / 2.,
+                row.rect[1] + row.rect[3] / 2.,
+            );
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            settle(&mut rt);
+            assert_eq!(
+                Settings::load(&rt.state.settings_path)
+                    .unwrap()
+                    .interface
+                    .close_confirm,
+                saved,
+                "{label}"
+            );
+            assert_eq!(rt.state.settings.interface.close_confirm, saved);
+        }
+        assert!(host.is_empty() && rt.state.claimed.is_empty(), "local only");
+        std::fs::remove_file(&rt.state.settings_path).ok();
     }
 }
 

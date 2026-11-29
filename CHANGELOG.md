@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Choose when closing asks first.** Settings → Interface → **Ask before closing** offers **Always** (the default, and what every version did before), **If a program is running**, or **Never**, for tabs, panes, sessions and floating layers. **If a program is running** decides locally from the foreground process the server already reported, so a shell at its prompt closes without a question while a program in front — or a terminal this client has been told nothing about yet — keeps it. **Close other tabs** and **Close other panes** judge only the panes they would end. The choice is saved as `interface.close_confirm` and sends nothing to the server.
+
 ## 0.14.0 - 2026-11-27
 
 50 paired dark and light Chrome + terminal themes including `S2Code Dark` (#202), custom Chrome themes, Ghostty theme derivation, and Match system appearance (#203), closing verified-empty sessions without confirmation (#200), and an upstream Rune upgrade to `f1b079cc` (#201).

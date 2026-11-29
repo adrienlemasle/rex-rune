@@ -72,10 +72,15 @@ impl Workspace {
             .collect()
     }
 
-    /// Ask before closing every pane of `target`'s tab but `target`.
+    /// Ask before closing every pane of `target`'s tab but `target`, unless Settings →
+    /// Interface → Ask before closing says not to.
     pub(super) fn close_other_panes(&mut self, target: PaneTarget) {
         let others = self.other_panes(&target);
         if others.is_empty() {
+            return;
+        }
+        if !self.close_asks(target.host, &others) {
+            self.confirmed_pane_close(&target, &json!({"block_ids": others}));
             return;
         }
         let (title, which) = match others.len() {

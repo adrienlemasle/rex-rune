@@ -1729,12 +1729,17 @@ impl Workspace {
                     self.select_window(self.active, session, id, tx);
                 }
             }
-            Intent::ClientAction(name, args) => { super::actions::run(self, name, &args, tx); }
+            Intent::ClientAction(name, args) => {
+                super::actions::run(self, name, &args, tx);
+            }
             Intent::Switcher => self.picker(true),
             Intent::InsertPath(index) => self.insert_path(index, tx),
             Intent::NewSession => self.create_session(self.active, None, tx),
             Intent::CreateOn(host, name) => self.create_session(host, name, tx),
-            Intent::SwitchHost(host) => { self.close_panel(tx); self.activate_host(host, tx); }
+            Intent::SwitchHost(host) => {
+                self.close_panel(tx);
+                self.activate_host(host, tx);
+            }
             Intent::MovePaneTo(id) => self.move_pane_to_tab(&id, tx),
             Intent::ChooseHost(query) => {
                 let title = if query.is_empty() {
@@ -1747,7 +1752,11 @@ impl Workspace {
             Intent::RetryHost(host) => self.send(host, HostCommand::Reconnect),
             Intent::ChooseTheme => {
                 self.themes = self.theme_dirs.list();
-                self.open_panel(PanelKind::Themes, "Terminal theme", &[("", "Filter themes…", "")]);
+                self.open_panel(
+                    PanelKind::Themes,
+                    "Terminal theme",
+                    &[("", "Filter themes…", "")],
+                );
                 if let Some(current) = self.entries().iter().position(|e| e.current) {
                     let panel = self.panel.as_mut().unwrap();
                     panel.selected = current;
@@ -1786,7 +1795,11 @@ impl Workspace {
             Intent::RemoteControl(host) => self.toggle_remote_control(host),
             Intent::ClientLabel => {
                 let label = self.settings.client_label();
-                self.open_panel(PanelKind::Form(Form::ClientLabel), "Client label", &[("Label", "Name this computer in Rex client lists", &label)]);
+                self.open_panel(
+                    PanelKind::Form(Form::ClientLabel),
+                    "Client label",
+                    &[("Label", "Name this computer in Rex client lists", &label)],
+                );
             }
             Intent::HostShell(host) => {
                 let title = format!("Default shell on {}", self.settings.hosts[host].label);
@@ -1838,21 +1851,44 @@ impl Workspace {
                 if let Some(session) = self.model().selected.clone() {
                     let from = self.focused_block();
                     let layout = self.new_terminal(self.active);
-                    let payload = json!({"window_label":DEFAULT_TAB_LABEL,"layout":layout,"focus":true});
-                    self.open_terminal(self.active, "session.new_window", payload, &session, from.as_deref());
+                    let payload =
+                        json!({"window_label":DEFAULT_TAB_LABEL,"layout":layout,"focus":true});
+                    self.open_terminal(
+                        self.active,
+                        "session.new_window",
+                        payload,
+                        &session,
+                        from.as_deref(),
+                    );
                 }
             }
             Intent::Split(direction) => {
                 self.exit_copy_mode();
-                if let (Some(session), Some(block)) = (self.model().selected.clone(), self.focused_block()) {
+                if let (Some(session), Some(block)) =
+                    (self.model().selected.clone(), self.focused_block())
+                {
                     let layout = self.new_terminal(self.active);
                     let payload = self.split_payload(self.active, &block, direction, layout);
-                    self.open_terminal(self.active, "session.new_split", payload, &session, Some(&block));
+                    self.open_terminal(
+                        self.active,
+                        "session.new_split",
+                        payload,
+                        &session,
+                        Some(&block),
+                    );
                 }
             }
             Intent::RenameSession => {
-                let label = self.model().view().and_then(|v| v.label.clone()).unwrap_or_default();
-                self.open_panel(PanelKind::Form(Form::RenameSession(None)), "Rename session", &[("Session name", "", &label)]);
+                let label = self
+                    .model()
+                    .view()
+                    .and_then(|v| v.label.clone())
+                    .unwrap_or_default();
+                self.open_panel(
+                    PanelKind::Form(Form::RenameSession(None)),
+                    "Rename session",
+                    &[("Session name", "", &label)],
+                );
             }
             Intent::RenameWindow(id) => {
                 if let Some(target) = self.current_tab(&id) {
@@ -1862,12 +1898,27 @@ impl Workspace {
             // A tab of the session on screen is named in its confirmation (`tabs.rs`).
             Intent::CloseWindow(id) => match self.current_tab(&id) {
                 Some(target) => self.tab_action(target, super::tabs::TabAction::Close, tx),
-                None => self.confirm(
-                    "Close this tab?",
-                    "session.close_window",
-                    json!({"window_id":id}),
-                    "Ends every program in this tab on the server. Closing the app itself leaves programs running.",
-                ),
+                None => {
+                    let payload = json!({"window_id":id});
+                    // The tab is not in the cached view, so its panes are unknown here.
+                    if !self.close_asks(self.active, &[]) {
+                        self.send(
+                            self.active,
+                            HostCommand::Close {
+                                kind: HumanClose::Tab,
+                                payload,
+                                epoch: None,
+                            },
+                        );
+                        return;
+                    }
+                    self.confirm(
+                        "Close this tab?",
+                        "session.close_window",
+                        payload,
+                        "Ends every program in this tab on the server. Closing the app itself leaves programs running.",
+                    );
+                }
             },
             Intent::Window(target, action) => self.tab_action(target, action, tx),
             Intent::Zoom => {
@@ -1937,8 +1988,16 @@ impl Workspace {
                     &format!("Edit {}", h.label),
                     &[
                         ("Host name", "my-host", &h.label),
-                        ("Endpoint", "https://host.example.ts.net, ssh://user@host or unix:///path", &h.endpoint),
-                        ("Default shell", "Server default — e.g. zsh or /bin/zsh", h.shell.as_deref().unwrap_or("")),
+                        (
+                            "Endpoint",
+                            "https://host.example.ts.net, ssh://user@host or unix:///path",
+                            &h.endpoint,
+                        ),
+                        (
+                            "Default shell",
+                            "Server default — e.g. zsh or /bin/zsh",
+                            h.shell.as_deref().unwrap_or(""),
+                        ),
                     ],
                 );
                 if let Some(panel) = &mut self.panel {
@@ -1969,9 +2028,18 @@ impl Workspace {
                 let label = self.settings.hosts[host].label.clone();
                 let opened_shared_id = self
                     .is_shared_managed(host)
-                    .then(|| self.settings.hosts[host].shared.as_ref().map(|l| l.id.clone()))
+                    .then(|| {
+                        self.settings.hosts[host]
+                            .shared
+                            .as_ref()
+                            .map(|l| l.id.clone())
+                    })
                     .flatten();
-                self.open_panel(PanelKind::RemoveHost(host), &format!("Remove {label}?"), &[]);
+                self.open_panel(
+                    PanelKind::RemoveHost(host),
+                    &format!("Remove {label}?"),
+                    &[],
+                );
                 if let Some(panel) = &mut self.panel {
                     panel.opened_shared_id = opened_shared_id;
                 }
@@ -2203,6 +2271,21 @@ impl Workspace {
         if host.session_close_checks.contains(&target.session) {
             return;
         }
+        // Settings → Interface → Ask before closing decides whether this asks at all.
+        let blocks = self.session_blocks(target.host, &target.session);
+        if !self.close_asks(target.host, &blocks) {
+            self.close_panel(tx);
+            self.send(
+                target.host,
+                HostCommand::Close {
+                    kind: HumanClose::Session,
+                    payload: json!({"session_id": target.session}),
+                    epoch: None,
+                },
+            );
+            return;
+        }
+        let host = &mut self.hosts[target.host];
         if host.model.connected
             && host
                 .model
@@ -2363,6 +2446,17 @@ impl Workspace {
                 self.panel.as_mut().unwrap().target = Some(target);
             }
             PaneAction::Close => {
+                if !self.close_asks(target.host, std::slice::from_ref(&target.block)) {
+                    self.send(
+                        target.host,
+                        HostCommand::Close {
+                            kind: HumanClose::Pane,
+                            payload: json!({"session_id":target.session,"block_id":target.block}),
+                            epoch: None,
+                        },
+                    );
+                    return;
+                }
                 let title = format!("Close {} in {}?", target.name, target.tab);
                 let description = format!(
                     "Ends the program in this pane on {}. Closing the app itself keeps programs running.",

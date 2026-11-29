@@ -24,10 +24,26 @@ pub enum TabIconColor {
     Never,
 }
 
+/// Whether closing a tab, pane or session asks first. A value this version doesn't know
+/// reads as Always, which asks about every close.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CloseConfirm {
+    /// Ask only while a terminal has a program of its own in front, not just its shell.
+    AskIfRunning,
+    Never,
+    /// Ask about every close: the behaviour without this setting.
+    #[default]
+    #[serde(other)]
+    Always,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InterfaceConfig {
     pub toolbar: ToolbarBehavior,
+    /// When closing a tab, pane or session asks first.
+    pub close_confirm: CloseConfirm,
     /// Share spare toolbar tab-track width; sidebar rows keep their existing layout.
     pub tabs_fill_available_space: bool,
     /// Maximum distinct cached program glyphs per tab (0–5); one preserves legacy behavior.
@@ -49,6 +65,7 @@ impl Default for InterfaceConfig {
     fn default() -> Self {
         Self {
             toolbar: ToolbarBehavior::default(),
+            close_confirm: CloseConfirm::default(),
             tabs_fill_available_space: false,
             tab_icon_count: 1,
             tab_icon_color: TabIconColor::default(),
@@ -290,6 +307,35 @@ mod tests {
             assert_eq!(Settings::load(&path).unwrap().interface, settings.interface);
             assert_eq!(
                 serde_json::to_value(&settings).unwrap()["interface"]["tab_icon_color"],
+                word
+            );
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn close_confirm_defaults_unknown_partial_and_disk_roundtrip() {
+        for value in [
+            json!({}),
+            json!({"interface": {}}),
+            json!({"interface": {"close_confirm": "future_mode"}}),
+        ] {
+            let settings: Settings = serde_json::from_value(value).unwrap();
+            assert_eq!(settings.interface.close_confirm, CloseConfirm::Always);
+        }
+        let path =
+            std::env::temp_dir().join(format!("rex-close-confirm-{}.json", std::process::id()));
+        for (mode, word) in [
+            (CloseConfirm::Always, "always"),
+            (CloseConfirm::AskIfRunning, "ask_if_running"),
+            (CloseConfirm::Never, "never"),
+        ] {
+            let mut settings = Settings::default();
+            settings.interface.close_confirm = mode;
+            settings.save(&path).unwrap();
+            assert_eq!(Settings::load(&path).unwrap().interface, settings.interface);
+            assert_eq!(
+                serde_json::to_value(&settings).unwrap()["interface"]["close_confirm"],
                 word
             );
         }

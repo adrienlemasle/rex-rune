@@ -812,6 +812,78 @@ fn the_confirmation_opens_on_keep_running_and_return_keeps_the_layer() {
 }
 
 #[test]
+fn a_layer_close_follows_the_ask_before_closing_setting() {
+    use rex_rune::settings::interface::CloseConfirm;
+    for (confirm, asks) in [
+        (CloseConfirm::Always, true),
+        // Both panes are at a prompt: nothing to lose, so AskIfRunning closes at once.
+        (CloseConfirm::AskIfRunning, false),
+        (CloseConfirm::Never, false),
+    ] {
+        let (mut ws, rx) = floating_workspace(
+            13,
+            vec![
+                tiled(&["block:a"]),
+                layer("group", None, &["block:f", "block:g"]),
+            ],
+            "block:f",
+        );
+        ws.settings.interface.close_confirm = confirm;
+        for block in ["block:f", "block:g"] {
+            ws.hosts[0].model.places.insert(
+                block.into(),
+                rex_rune::connection::titles::Place {
+                    shell: Some(1),
+                    ..Default::default()
+                },
+            );
+            ws.hosts[0]
+                .model
+                .programs
+                .insert(block.into(), "zsh".into());
+            ws.hosts[0].model.foreground.insert(block.into(), vec![1]);
+        }
+        run(&mut ws, "pane.close_layer");
+        assert_eq!(ws.panel.is_some(), asks, "{confirm:?}");
+        let sent = requests(&rx);
+        if asks {
+            assert!(sent.is_empty(), "{confirm:?}: nothing closes unasked");
+        } else {
+            assert_eq!(sent.len(), 1, "{confirm:?}: {sent:?}");
+            assert_eq!(sent[0].0, "session.close_layer");
+        }
+    }
+
+    // A program in front in one of the layer's panes keeps the question.
+    let (mut ws, _rx) = floating_workspace(
+        13,
+        vec![
+            tiled(&["block:a"]),
+            layer("group", None, &["block:f", "block:g"]),
+        ],
+        "block:f",
+    );
+    ws.settings.interface.close_confirm = CloseConfirm::AskIfRunning;
+    for (block, pid) in [("block:f", 1), ("block:g", 7)] {
+        ws.hosts[0].model.places.insert(
+            block.into(),
+            rex_rune::connection::titles::Place {
+                shell: Some(1),
+                ..Default::default()
+            },
+        );
+        ws.hosts[0]
+            .model
+            .programs
+            .insert(block.into(), "zsh".into());
+        ws.hosts[0].model.foreground.insert(block.into(), vec![pid]);
+    }
+    run(&mut ws, "pane.close_layer");
+    assert_eq!(ws.panel.as_ref().unwrap().title, "Close f +1?");
+    std::fs::remove_file(&ws.settings_path).ok();
+}
+
+#[test]
 fn pane_close_and_close_focused_still_close_a_pane_not_a_layer() {
     let (mut ws, _rx) = tiled_and_floating("block:f");
     let target = ws.target("block:f").expect("a pane target");

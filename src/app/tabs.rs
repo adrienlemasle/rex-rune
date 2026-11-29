@@ -505,9 +505,21 @@ impl Workspace {
                 );
             }
             TabAction::CloseOthers => {
-                let others: Vec<&String> =
-                    order.iter().filter(|id| **id != target.window).collect();
+                let others: Vec<String> = order
+                    .iter()
+                    .filter(|id| **id != target.window)
+                    .cloned()
+                    .collect();
                 if others.is_empty() {
+                    return;
+                }
+                // Settings → Interface → Ask before closing decides whether this asks at all.
+                let blocks: Vec<String> = others
+                    .iter()
+                    .flat_map(|window| self.window_blocks(target.host, &target.session, window))
+                    .collect();
+                if !self.close_asks(target.host, &blocks) {
+                    self.confirmed_tab_close(&target, json!({"window_ids": others}));
                     return;
                 }
                 let session = self.session_label(target.host, &target.session);
@@ -535,6 +547,11 @@ impl Workspace {
                 self.panel.as_mut().unwrap().tab = Some(target);
             }
             TabAction::Close => {
+                let blocks = self.window_blocks(target.host, &target.session, &target.window);
+                if !self.close_asks(target.host, &blocks) {
+                    self.confirmed_tab_close(&target, json!({"window_id": target.window}));
+                    return;
+                }
                 let title = format!("Close {}?", target.name);
                 let description = format!(
                     "Ends every program in this tab on {host}. Closing the app itself leaves programs running."

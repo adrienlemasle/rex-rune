@@ -650,6 +650,24 @@ impl HostModel {
     pub fn focused(&self) -> Option<&str> {
         self.window()?.focused_block_id.as_deref()
     }
+
+    /// Whether `block`'s terminal has a program of its own in front: a foreground process
+    /// the server named that is not the shell the terminal started. At a prompt only the
+    /// shell runs, and a terminal that never started a shell (`claude` run directly) runs
+    /// something else.
+    pub fn running_program(&self, block: &str) -> bool {
+        let shell = self.places.get(block).and_then(|place| place.shell);
+        let Some(pid) = self.foreground.get(block).and_then(|chain| chain.first()) else {
+            return false;
+        };
+        shell != Some(*pid) && self.programs.contains_key(block)
+    }
+
+    /// Whether this model has ever been told what `block` runs, so [`Self::running_program`]
+    /// can be trusted. A server that reports no process leaves every terminal unknown.
+    pub fn process_known(&self, block: &str) -> bool {
+        self.foreground.contains_key(block) || self.programs.contains_key(block)
+    }
 }
 
 const SPLIT_ANCHOR_ID_MIN_API_REVISION: u32 = 1;
