@@ -7,6 +7,8 @@ mod directory_tests;
 #[cfg(unix)]
 #[path = "download_tests.rs"]
 mod download_tests;
+#[path = "event_order_tests.rs"]
+mod event_order_tests;
 #[path = "fetch_view_tests.rs"]
 mod fetch_view_tests;
 #[path = "focus_history_tests.rs"]
@@ -3478,8 +3480,7 @@ async fn event_dropped_recovers_session_list_keymap_and_hosts() {
         )
         .await;
 
-        // 1. Session-scoped event_dropped -> refreshes view, downgrades live status records,
-        //    and re-reads b1 metadata.
+        // 1. Session-scoped event_dropped -> refreshes view and re-reads b1 status and metadata.
         send(
             &mut ws,
             json!({
