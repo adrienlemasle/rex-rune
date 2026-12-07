@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Shortcuts on higher layout levels (#284):** A key that types a character from a higher XKB layout level now matches the shortcut for that character instead of its base key. On `de(neo_qwertz)`, `Ctrl+Space` then `Mod3+E` (`[`) runs the `ctrl+space>[` binding instead of `ctrl+space>e`, and the same holds for `\`, `$`, German `AltGr+8` (`[`), `AltGr+Q` (`@`) and `AltGr+E` (`€`), including `AltGr`/`Mod3` combined with `Shift`, `Alt` or `Ctrl` (for ASCII level characters), as well as Neo's `Mod4` level (`4`) bare or with `Ctrl`. The recorder spells those chords as the character they type and refuses higher-level characters that have no chord spelling instead of falling back to a physical key. Caps Lock (including Turkish `İ`/`I` and Greek `Σ`), a US `Ctrl+Shift+5`, macOS `Option` letters and the US fallback spelling Rune gives a non-ASCII key under `Ctrl` (Russian `Ctrl+М` as `ctrl+v`/`ctrl+м`, German `Ctrl+Ö` as `ctrl+;`/`ctrl+ö`) match as before.
+
 ## 0.16.5 - 2026-12-06
 
 Rex Server API 37 compatibility (#270, API 33 `undoable_for_secs`), per-client independent active tabs (#237), Caps Lock and Num Lock kitty keyboard protocol forwarding (#240), Powerline `U+E0B0..U+E0BF` device-pixel sprites (#275), true `pt` terminal font sizing (`96/72` off macOS, `11 pt` default) with one-time non-macOS config migration (#280), per-pane status/title/process sequence ordering across layout reads (#279), newest equal-state activity reports and 4.5:1 muted sidebar contrast (#276), plus Rune upgraded to `80b1b01f` (+273 commits since `v0.16.4`, including Wayland clipboard #3801, Wayland GPU-loss recovery #4084, grid row clipping #3994, `xkbcommon-dl` #3986, and `resvg 0.50` #4035).
