@@ -237,7 +237,12 @@ pub struct Settings {
     pub pane_density: PaneDensity,
     pub pane_header: PaneHeader,
     pub pane_padding: f32,
+    /// The terminal font size in points.
     pub font_size: f32,
+    /// What `font_size` counts. A file saved before sizes were points has no marker and held
+    /// logical pixels; [`Self::load`] converts it once where the two differ.
+    #[serde(default = "FontSizeUnit::unmarked")]
+    pub font_size_unit: FontSizeUnit,
     pub terminal: terminal::TerminalConfig,
     pub font_family: String,
     pub font_fallbacks: Vec<String>,
@@ -296,6 +301,55 @@ pub struct Settings {
 /// What a [`Settings`] last read or wrote, opaque outside this module.
 #[derive(Clone, Debug, Default)]
 pub struct SettingsBaseline(Option<Map<String, Value>>);
+
+/// The unit a saved `font_size` is in, saved beside it so its one-time conversion from
+/// logical pixels to points never runs twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FontSizeUnit {
+    /// Logical pixels, what every file without the marker held.
+    Px,
+    /// Points, and any unit a newer version names: never converted.
+    #[serde(other)]
+    Pt,
+}
+
+impl FontSizeUnit {
+    fn unmarked() -> Self {
+        Self::Px
+    }
+}
+
+const FONT_SIZE_UNIT: &str = "font_size_unit";
+
+/// The file's unit says logical pixels: it has none, or `px`. Any other is left alone.
+fn in_pixels(unit: Option<&Value>) -> bool {
+    unit.is_none_or(|unit| unit.as_str() == Some("px"))
+}
+
+/// Converts a `font_size` saved in logical pixels to points at the 96 dpi reference, to the
+/// nearest half point within the 8-48 pt range, and marks the file as points; true when it
+/// did. Changes nothing where the file saved no size (the default applies), names another
+/// unit, or `pixels_differ` is false (macOS, where a point is a logical pixel).
+fn migrate_font_size(object: &mut Map<String, Value>, pixels_differ: bool) -> bool {
+    if !pixels_differ || !in_pixels(object.get(FONT_SIZE_UNIT)) {
+        return false;
+    }
+    let Some(px) = object.get("font_size").and_then(Value::as_f64) else {
+        return false;
+    };
+    let pt = ((px * 72. / 96. * 2.).round() / 2.).clamp(8., 48.);
+    object.insert("font_size".to_owned(), Value::from(pt));
+    object.insert(FONT_SIZE_UNIT.to_owned(), Value::from("pt"));
+    true
+}
+
+/// A settings file's object as read, before [`migrate_font_size`].
+struct Unmigrated {
+    object: Map<String, Value>,
+    /// Its `font_size` was converted to points.
+    converted: bool,
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -320,7 +374,8 @@ impl Default for Settings {
             pane_density: PaneDensity::default(),
             pane_header: PaneHeader::default(),
             pane_padding: 8.,
-            font_size: 15.,
+            font_size: crate::platform::DEFAULT_FONT_SIZE,
+            font_size_unit: FontSizeUnit::Pt,
             terminal: Default::default(),
             font_family: "JetBrainsMono Nerd Font".into(),
             font_fallbacks: Vec::new(),
@@ -369,21 +424,62 @@ impl Settings {
         Ok((settings, path))
     }
     pub fn load(path: &Path) -> Result<Self> {
-        let mut settings = Self::load_unbased(path)?;
-        settings.saved_base = SettingsBaseline(Some(settings.to_object()?));
+        Self::load_for(path, crate::platform::PIXELS_ARE_NOT_POINTS)
+    }
+    /// [`Self::load`] where a logical pixel is a point (`pixels_differ` false) or is not.
+    fn load_for(path: &Path, pixels_differ: bool) -> Result<Self> {
+        let (mut settings, unmigrated) = Self::load_unbased(path, pixels_differ)?;
+        let mut base = settings.to_object()?;
+        let Some(Unmigrated { object, converted }) = unmigrated else {
+            settings.saved_base = SettingsBaseline(Some(base));
+            return Ok(settings);
+        };
+        // What the file holds, where it is not yet marked as points (or its size not yet
+        // converted), so the next merged save writes the points and the marker.
+        let mut as_on_disk = |key: &str| match object.get(key) {
+            Some(value) => base.insert(key.to_owned(), value.clone()),
+            None => base.remove(key),
+        };
+        if in_pixels(object.get(FONT_SIZE_UNIT)) {
+            as_on_disk(FONT_SIZE_UNIT);
+        }
+        if converted {
+            as_on_disk("font_size");
+        }
+        settings.saved_base = SettingsBaseline(Some(base));
+        // A converted size is written now, so it holds if nothing else is saved; when this
+        // fails (a read-only file still loads), the next save writes it.
+        if converted && let Err(error) = settings.save_merged(path) {
+            eprintln!("Could not save the terminal font size in points: {error:#}");
+        }
         Ok(settings)
     }
-    fn load_unbased(path: &Path) -> Result<Self> {
+    /// The settings, and the file's object as read, before its font size was converted.
+    fn load_unbased(path: &Path, pixels_differ: bool) -> Result<(Self, Option<Unmigrated>)> {
         if !path.exists() {
-            return Ok(Self {
-                shortcut_file: shortcuts::Shortcuts::load(path),
-                ..Self::default()
+            return Ok((
+                Self {
+                    shortcut_file: shortcuts::Shortcuts::load(path),
+                    ..Self::default()
+                },
+                None,
+            ));
+        }
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)
+            .with_context(|| format!("Unable to read {}", path.display()))?;
+        let mut unmigrated = None;
+        if let Value::Object(object) = &mut value {
+            let before = object.clone();
+            let converted = migrate_font_size(object, pixels_differ);
+            unmigrated = Some(Unmigrated {
+                object: before,
+                converted,
             });
         }
-        let value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)
-            .with_context(|| format!("Unable to read {}", path.display()))?;
         let mut settings: Self = serde_json::from_value(value.clone())
             .with_context(|| format!("Unable to read {}", path.display()))?;
+        // Points already, read as such where a point is a logical pixel.
+        settings.font_size_unit = FontSizeUnit::Pt;
         for host in &mut settings.hosts {
             if host.label.trim().is_empty() {
                 host.label = if host.endpoint == crate::platform::local::default_socket_endpoint()
@@ -417,7 +513,7 @@ impl Settings {
                 .shortcut_file
                 .problem(format!("Unable to import nivox shortcuts: {error}")),
         }
-        Ok(settings)
+        Ok((settings, unmigrated))
     }
     /// A full, untracked write of every field, replacing whatever the file holds, for
     /// fixtures and standalone files. It does not advance the baseline [`Self::save_merged`]
@@ -1477,6 +1573,209 @@ mod tests {
         assert_eq!(on_disk(&path), Value::Object(a.to_object().unwrap()));
         assert_eq!(on_disk(&path)["ui_scale"], 1.2);
         assert_eq!(Settings::load(&path).unwrap().ui_scale, 1.2);
+    }
+
+    #[test]
+    fn a_fresh_file_starts_at_the_default_in_points_and_is_never_converted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        let fresh = Settings::load(&path).unwrap();
+        assert_eq!(fresh.font_size, crate::platform::DEFAULT_FONT_SIZE);
+        assert_eq!(fresh.font_size_unit, FontSizeUnit::Pt);
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(fresh.font_size, 11.);
+        #[cfg(target_os = "macos")]
+        assert_eq!(fresh.font_size, 15.);
+        assert!(!path.exists(), "reading writes nothing");
+        fresh.save(&path).unwrap();
+        assert_eq!(on_disk(&path)[FONT_SIZE_UNIT], "pt");
+        for pixels_differ in [true, false] {
+            let back = Settings::load_for(&path, pixels_differ).unwrap();
+            assert_eq!(back.font_size, crate::platform::DEFAULT_FONT_SIZE);
+        }
+    }
+
+    #[test]
+    fn a_saved_pixel_size_converts_to_the_nearest_half_point_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        for (px, pt) in [
+            (15., 11.5),
+            (16., 12.),
+            (14., 10.5),
+            (13., 10.),
+            (12., 9.),
+            (11.25, 8.5),
+            (10., 8.),
+            (8., 8.),
+            (48., 36.),
+            (64., 48.),
+        ] {
+            std::fs::write(&path, json!({"font_size": px, "kept": 1}).to_string()).unwrap();
+            let loaded = Settings::load_for(&path, true).unwrap();
+            assert_eq!(loaded.font_size, pt, "{px} px");
+            // Launching and quitting at once still leaves the file in points.
+            let saved = on_disk(&path);
+            assert_eq!(saved["font_size"], pt, "{px} px");
+            assert_eq!(saved[FONT_SIZE_UNIT], "pt");
+            assert_eq!(saved["kept"], 1);
+            let written = std::fs::read(&path).unwrap();
+            for _ in 0..2 {
+                assert_eq!(Settings::load_for(&path, true).unwrap().font_size, pt);
+            }
+            assert_eq!(std::fs::read(&path).unwrap(), written, "converted once");
+        }
+    }
+
+    #[test]
+    fn a_marked_size_is_never_converted_or_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        for (pt, expected) in [(11.25, 11.25), (15., 15.), (60., 48.)] {
+            let raw = json!({"font_size": pt, FONT_SIZE_UNIT: "pt"}).to_string();
+            std::fs::write(&path, &raw).unwrap();
+            for pixels_differ in [true, false] {
+                let loaded = Settings::load_for(&path, pixels_differ).unwrap();
+                assert_eq!(loaded.font_size, expected);
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_without_a_size_is_untouched_and_marked_by_its_next_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        let raw = r#"{"sidebar_open":true}"#;
+        std::fs::write(&path, raw).unwrap();
+        let mut loaded = Settings::load_for(&path, true).unwrap();
+        assert_eq!(loaded.font_size, crate::platform::DEFAULT_FONT_SIZE);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            raw,
+            "nothing to convert"
+        );
+
+        loaded.ui_scale = 1.2;
+        loaded.save_merged(&path).unwrap();
+        let saved = on_disk(&path);
+        assert_eq!(saved[FONT_SIZE_UNIT], "pt");
+        assert!(
+            saved.get("font_size").is_none(),
+            "the default is not pinned"
+        );
+        assert_eq!(saved["ui_scale"], 1.2);
+        assert_eq!(
+            Settings::load_for(&path, true).unwrap().font_size,
+            crate::platform::DEFAULT_FONT_SIZE
+        );
+    }
+
+    #[test]
+    fn where_a_point_is_a_pixel_a_saved_size_stays_and_its_next_save_marks_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        let raw = r#"{"font_size":15}"#;
+        std::fs::write(&path, raw).unwrap();
+        let mut loaded = Settings::load_for(&path, false).unwrap();
+        assert_eq!(loaded.font_size, 15.);
+        assert_eq!(loaded.font_size_unit, FontSizeUnit::Pt);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        loaded.sidebar_open = true;
+        loaded.save_merged(&path).unwrap();
+        let saved = on_disk(&path);
+        assert_eq!(saved["font_size"], 15.);
+        // So the same file read where points are not pixels is not shrunk.
+        assert_eq!(saved[FONT_SIZE_UNIT], "pt");
+        for pixels_differ in [false, true] {
+            assert_eq!(
+                Settings::load_for(&path, pixels_differ).unwrap().font_size,
+                15.
+            );
+        }
+    }
+
+    #[test]
+    fn an_explicit_pixel_unit_converts_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        std::fs::write(&path, br#"{"font_size":15,"font_size_unit":"px"}"#).unwrap();
+        assert_eq!(Settings::load_for(&path, true).unwrap().font_size, 11.5);
+        let saved = on_disk(&path);
+        assert_eq!(saved["font_size"], 11.5);
+        assert_eq!(saved[FONT_SIZE_UNIT], "pt");
+        assert_eq!(Settings::load_for(&path, true).unwrap().font_size, 11.5);
+    }
+
+    #[test]
+    fn an_unknown_unit_loads_and_is_never_converted_or_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        for unit in ["em", "PT"] {
+            let raw = json!({"font_size": 15, FONT_SIZE_UNIT: unit}).to_string();
+            for pixels_differ in [true, false] {
+                std::fs::write(&path, &raw).unwrap();
+                let mut loaded = Settings::load_for(&path, pixels_differ).unwrap();
+                assert_eq!(loaded.font_size, 15., "{unit}");
+                assert_eq!(loaded.font_size_unit, FontSizeUnit::Pt);
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+                loaded.sidebar_open = true;
+                loaded.save_merged(&path).unwrap();
+                let saved = on_disk(&path);
+                assert_eq!(saved["font_size"], 15);
+                assert_eq!(saved[FONT_SIZE_UNIT], unit, "another unit is kept");
+            }
+        }
+    }
+
+    #[test]
+    fn merged_saves_after_the_conversion_keep_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        std::fs::write(&path, br#"{"font_size":16}"#).unwrap();
+        let mut a = Settings::load_for(&path, true).unwrap();
+        let mut b = Settings::load_for(&path, true).unwrap();
+        assert_eq!((a.font_size, b.font_size), (12., 12.));
+
+        a.ui_scale = 1.2;
+        a.save_merged(&path).unwrap();
+        let saved = on_disk(&path);
+        assert_eq!(saved["font_size"], 12.);
+        assert_eq!(saved[FONT_SIZE_UNIT], "pt");
+
+        // Another window's later choice survives this one saving something else.
+        b.font_size = 14.;
+        b.save_merged(&path).unwrap();
+        a.sidebar_open = true;
+        a.save_merged(&path).unwrap();
+        let saved = on_disk(&path);
+        assert_eq!(saved["font_size"], 14.);
+        assert_eq!(saved[FONT_SIZE_UNIT], "pt");
+        assert_eq!(saved["ui_scale"], 1.2);
+        assert_eq!(Settings::load_for(&path, true).unwrap().font_size, 14.);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_written_still_loads_and_converts_on_the_next_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workspace.json");
+        let raw = r#"{"font_size":15}"#;
+        std::fs::write(&path, raw).unwrap();
+        // A directory where the lock file goes fails every write, even as root.
+        let lock = dir.path().join("workspace.json.lock");
+        std::fs::create_dir(&lock).unwrap();
+        let mut loaded = Settings::load_for(&path, true).unwrap();
+        assert_eq!(loaded.font_size, 11.5);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+
+        std::fs::remove_dir(&lock).unwrap();
+        loaded.sidebar_open = true;
+        loaded.save_merged(&path).unwrap();
+        let saved = on_disk(&path);
+        assert_eq!(saved["font_size"], 11.5);
+        assert_eq!(saved[FONT_SIZE_UNIT], "pt");
+        assert_eq!(saved["sidebar_open"], true);
+        assert_eq!(Settings::load_for(&path, true).unwrap().font_size, 11.5);
     }
 
     fn host(endpoint: &str, remote_control: bool) -> Host {
