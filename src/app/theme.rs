@@ -72,6 +72,15 @@ pub struct Palette {
     /// `MUTED` for a sidebar row's second line: nudged toward `INK` where it misses 4.5:1 on
     /// the sidebar, on a hovered row or on the selected row's fill.
     pub muted_on_rail: u32,
+    /// `MUTED` for a word on a toolbar pill: nudged toward `INK` where it misses 4.5:1 on the
+    /// docked or floating toolbar's track, hovered pill or active pill fill.
+    pub muted_on_pill: u32,
+    /// `MUTED` for a word on a resting popover row: nudged toward `INK` where it misses 4.5:1
+    /// on `POPOVER`.
+    pub muted_on_popover: u32,
+    /// `MUTED` for a word on a keyboard-selected popover row: nudged toward `INK` where it
+    /// misses 4.5:1 on the `SELECTION` fill.
+    pub muted_on_selected: u32,
 }
 impl std::ops::Deref for Palette {
     type Target = PaletteSpec;
@@ -110,22 +119,42 @@ impl Palette {
             spec.popover,
             SELECTION_FILL * selection_strength,
         );
+        let overlay = rail_tint(&spec);
         // The sidebar's own fill, or a classic palette's faint tint over the ground.
         let rail = if spec.sidebar == spec.ground {
-            over(rail_tint(&spec), spec.ground, 0.025)
+            over(overlay, spec.ground, 0.025)
         } else {
             spec.sidebar
         };
         // The selected row's fill is the weakest ground in light and dark palettes alike.
-        let muted_on_rail = readable(
-            spec.muted,
-            over(rail_tint(&spec), rail, 0.11),
-            spec.ink,
-            4.5,
-        );
+        let muted_on_rail = readable(spec.muted, over(overlay, rail, 0.11), spec.ink, 4.5);
+        // A toolbar pill sits inside `chip()`'s track, docked over `ground` or floating over
+        // `popover`, at rest, hovered (`0.05`) or active (`0.11`).
+        let docked_track = spec
+            .surface_raised
+            .unwrap_or_else(|| over(overlay, spec.ground, 0.055));
+        let float_track = spec
+            .surface_raised
+            .unwrap_or_else(|| over(overlay, spec.popover, 0.055));
+        let pill_surfaces = [
+            spec.ground,
+            docked_track,
+            over(overlay, docked_track, 0.05),
+            over(overlay, docked_track, 0.11),
+            spec.popover,
+            float_track,
+            over(overlay, float_track, 0.05),
+            over(overlay, float_track, 0.11),
+        ];
+        let muted_on_pill = readable_on_all(spec.muted, &pill_surfaces, spec.ink, overlay, 4.5);
+        let muted_on_popover = readable(spec.muted, spec.popover, spec.ink, 4.5);
+        let muted_on_selected = readable(spec.muted, selected, spec.ink, 4.5);
         Self {
             selection_strength,
             muted_on_rail,
+            muted_on_pill,
+            muted_on_popover,
+            muted_on_selected,
             match_ink: readable(spec.accent, spec.popover, spec.ink, 4.55),
             match_ink_selected: readable(spec.accent, selected, spec.ink, 4.55),
             match_danger: readable(spec.danger, spec.popover, spec.ink, 4.55),
@@ -176,6 +205,32 @@ pub fn muted() -> u32 {
 }
 pub fn muted_on_rail() -> u32 {
     palette().muted_on_rail
+}
+pub fn muted_on_pill() -> u32 {
+    palette().muted_on_pill
+}
+pub fn muted_on_popover() -> u32 {
+    palette().muted_on_popover
+}
+pub fn muted_on_selected() -> u32 {
+    palette().muted_on_selected
+}
+
+fn readable_on_all(ink: u32, surfaces: &[u32], toward: u32, extreme: u32, floor: f32) -> u32 {
+    let meets = |c: u32| {
+        surfaces
+            .iter()
+            .all(|&bg| rex_rune::color::contrast(c, bg) >= floor)
+    };
+    (0..=32)
+        .map(|i| rex_rune::color::blend(ink, toward, i as f32 / 32.))
+        .find(|&c| meets(c))
+        .or_else(|| {
+            (1..=32)
+                .map(|i| rex_rune::color::blend(toward, extreme, i as f32 / 32.))
+                .find(|&c| meets(c))
+        })
+        .unwrap_or(extreme)
 }
 pub fn accent() -> u32 {
     palette().accent
@@ -687,6 +742,50 @@ mod tests {
             assert!(
                 contrast(p.muted, selected) < 4.5 || p.muted_on_rail == p.muted,
                 "{name}: MUTED itself where it reads"
+            );
+            // A word on a toolbar pill reads on every docked and floating pill surface:
+            // resting, hovered and active inside `chip()`'s track.
+            let docked_track = p
+                .surface_raised
+                .unwrap_or_else(|| over(overlay, p.ground, 0.055));
+            let float_track = p
+                .surface_raised
+                .unwrap_or_else(|| over(overlay, p.popover, 0.055));
+            let pill_surfaces = [
+                p.ground,
+                docked_track,
+                over(overlay, docked_track, 0.05),
+                over(overlay, docked_track, 0.11),
+                p.popover,
+                float_track,
+                over(overlay, float_track, 0.05),
+                over(overlay, float_track, 0.11),
+            ];
+            for under in pill_surfaces {
+                assert!(contrast(p.muted_on_pill, under) >= 4.5, "{name}: pill word");
+            }
+            assert!(
+                pill_surfaces.iter().any(|&s| contrast(p.muted, s) < 4.5)
+                    || p.muted_on_pill == p.muted,
+                "{name}: pill MUTED itself where it reads"
+            );
+            // A muted activity word on a popover row reads at rest and on `SELECTION`.
+            let popover_selected = over(p.accent, p.popover, selection(false).0.a);
+            assert!(
+                contrast(p.muted_on_popover, p.popover) >= 4.5,
+                "{name}: popover muted word"
+            );
+            assert!(
+                contrast(p.muted, p.popover) < 4.5 || p.muted_on_popover == p.muted,
+                "{name}: popover MUTED itself where it reads"
+            );
+            assert!(
+                contrast(p.muted_on_selected, popover_selected) >= 4.5,
+                "{name}: selected popover muted word"
+            );
+            assert!(
+                contrast(p.muted, popover_selected) < 4.5 || p.muted_on_selected == p.muted,
+                "{name}: selected popover MUTED itself where it reads"
             );
             let field = p
                 .surface_raised
